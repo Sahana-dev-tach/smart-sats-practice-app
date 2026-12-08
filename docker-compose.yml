@@ -1,0 +1,21 @@
+services:
+  postgres:
+    image: postgres:17
+    container_name: smart_sats_db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: smart_sats
+      POSTGRES_USER: sat_admin
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+    ports:
+      - "5434:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U sat_admin -d smart_sats"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  postgres_data:
