@@ -19,9 +19,11 @@ from backend.app.schemas.question import (
     QuestionResponse,
     QuestionUpdate,
 )
-from backend.app.services import question_review
+from backend.app.schemas.topic import QuestionTopicsResponse, QuestionTopicsUpdate
+from backend.app.services import question_review, topics
 from backend.app.services.pdf_extractor import render_page_png
 from backend.app.services.question_review import ReviewError
+from backend.app.services.topics import TopicError
 
 router = APIRouter(prefix="/questions", tags=["Question review"])
 
@@ -130,3 +132,27 @@ def verify_mark_scheme(question_id: uuid.UUID, db: Session = Depends(get_db)):
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
     return _save(db, question)
+
+
+@router.put("/{question_id}/topics", response_model=QuestionTopicsResponse)
+def set_question_topics(
+    question_id: uuid.UUID,
+    update: QuestionTopicsUpdate,
+    db: Session = Depends(get_db),
+):
+    """Tag a question with topics (replaces its current topics)."""
+    question = _get_question_or_404(db, question_id)
+
+    try:
+        topics.set_question_topics(db, question, update.topic_ids)
+    except TopicError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    db.commit()
+    db.refresh(question)
+
+    return {
+        "question_id": question.id,
+        "question_number": question.question_number,
+        "topics": question.topics,
+    }

@@ -5,6 +5,7 @@ from sqlalchemy import (
     CheckConstraint,
     DateTime,
     ForeignKey,
+    Integer,
     String,
     Uuid,
     func,
@@ -25,6 +26,13 @@ class PracticeSession(Base):
     CheckConstraint(
         "status IN ('in_progress', 'completed')",
         name="check_practice_session_status",
+    ),
+    # Timed sessions need a positive time limit; untimed sessions have none.
+    CheckConstraint(
+        "(mode = 'timed' AND time_limit_minutes IS NOT NULL "
+        "AND time_limit_minutes > 0) "
+        "OR (mode = 'untimed' AND time_limit_minutes IS NULL)",
+        name="check_practice_session_time_limit",
     ),
     )
 
@@ -49,6 +57,12 @@ class PracticeSession(Base):
     mode: Mapped[str] = mapped_column(
         String(20),
         nullable=False,
+    )
+
+    # Only used for timed sessions, e.g. 30 for KS2 arithmetic.
+    time_limit_minutes: Mapped[int | None] = mapped_column(
+        Integer,
+        nullable=True,
     )
 
     status: Mapped[str] = mapped_column(

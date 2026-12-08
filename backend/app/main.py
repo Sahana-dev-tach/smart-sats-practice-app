@@ -1,6 +1,6 @@
 from fastapi import FastAPI
 
-from backend.app.api.routes import papers, questions
+from backend.app.api.routes import papers, practice_sessions, questions, students, topics
 
 
 app = FastAPI(
@@ -11,6 +11,9 @@ app = FastAPI(
 
 app.include_router(papers.router)
 app.include_router(questions.router)
+app.include_router(practice_sessions.router)
+app.include_router(topics.router)
+app.include_router(students.router)
 
 
 @app.get("/health")
