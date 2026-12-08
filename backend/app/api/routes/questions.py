@@ -2,7 +2,8 @@
 Administrator review of extracted questions.
 
 The routes only load and save records; the review rules live in
-backend/app/services/question_review.py.
+backend/app/services/question_review.py. Publishing is done for a whole
+paper (POST /papers/{paper_id}/publish), not for single questions.
 """
 
 import uuid
@@ -94,19 +95,6 @@ def verify_question(question_id: uuid.UUID, db: Session = Depends(get_db)):
 def reject_question(question_id: uuid.UUID, db: Session = Depends(get_db)):
     question = _get_question_or_404(db, question_id)
     question_review.reject_question(question)
-    return _save(db, question)
-
-
-@router.post("/{question_id}/publish", response_model=QuestionResponse)
-def publish_question(question_id: uuid.UUID, db: Session = Depends(get_db)):
-    """Make a verified question (with a verified answer key) available."""
-    question = _get_question_or_404(db, question_id)
-
-    try:
-        question_review.publish_question(question)
-    except ReviewError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
-
     return _save(db, question)
 
 

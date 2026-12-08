@@ -138,14 +138,15 @@ def test_page_image_out_of_range(uploaded):
     assert response.status_code == 404
 
 
-def test_full_review_workflow(uploaded):
+def test_question_correction_and_answer_key(uploaded):
+    """Question-level review steps (paper publishing: see test_milestone1_workflow.py)."""
     question_id = uploaded["questions"][1]["id"]
 
-    # 1. Cannot verify while the symbol is unknown.
+    # Cannot verify while the symbol is unknown.
     response = client.post(f"/questions/{question_id}/verify")
     assert response.status_code == 409
 
-    # 2. Administrator corrects the text after looking at the PDF page.
+    # Administrator corrects the text after looking at the PDF page.
     response = client.patch(
         f"/questions/{question_id}",
         json={"question_text": "6 × 832 =", "question_type": "multiplication"},
@@ -154,15 +155,11 @@ def test_full_review_workflow(uploaded):
     assert response.json()["question_text"] == "6 × 832 ="
     assert response.json()["extracted_text"] == "6 [?] 832 ="
 
-    # 3. Verify the question.
     response = client.post(f"/questions/{question_id}/verify")
     assert response.status_code == 200
     assert response.json()["verification_status"] == "verified"
 
-    # 4. Cannot publish before the answer key is entered and verified.
-    response = client.post(f"/questions/{question_id}/publish")
-    assert response.status_code == 409
-
+    # Answer key entered manually, then verified separately.
     response = client.put(
         f"/questions/{question_id}/mark-scheme",
         json={"accepted_answers": ["4992"], "marking_guidance": []},
@@ -170,23 +167,11 @@ def test_full_review_workflow(uploaded):
     assert response.status_code == 200
     assert response.json()["mark_scheme"]["verification_status"] == "pending_review"
 
-    response = client.post(f"/questions/{question_id}/publish")
-    assert response.status_code == 409
-
     response = client.post(f"/questions/{question_id}/mark-scheme/verify")
     assert response.status_code == 200
+    assert response.json()["mark_scheme"]["verification_status"] == "verified"
 
-    # 5. Publish.
-    response = client.post(f"/questions/{question_id}/publish")
-    assert response.status_code == 200
-    assert response.json()["verification_status"] == "published"
-
-    published = client.get(
-        f"/papers/{uploaded['paper_id']}/questions", params={"status": "published"}
-    ).json()
-    assert [q["id"] for q in published] == [question_id]
-
-    # 6. Editing a published question takes it out of practice.
+    # Editing the question afterwards needs re-verification.
     response = client.patch(f"/questions/{question_id}", json={"marks": 2})
     assert response.json()["verification_status"] == "pending_review"
 

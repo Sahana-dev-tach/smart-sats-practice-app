@@ -1,5 +1,5 @@
 """
-Human verification workflow for extracted questions.
+Human verification workflow for papers, questions and mark schemes.
 
 Rules:
 - Extracted questions always start as "pending_review".
@@ -7,7 +7,11 @@ Rules:
   unresolved "[?]" symbols left by the extractor.
 - Changing the text or marks sends a question back to "pending_review".
 - The answer key (mark scheme) is entered and verified separately.
-- Only a verified question with a verified mark scheme can be published.
+- A paper can only be published when every question that has not been
+  rejected is verified and has a verified mark scheme. Publishing the paper
+  publishes those questions for student practice.
+- Any change to a published paper's questions or answer keys takes the
+  paper out of practice until it is published again.
 
 Nothing here generates questions or answers: all content comes from the
 PDF or from an administrator.
@@ -15,12 +19,19 @@ PDF or from an administrator.
 
 from datetime import datetime, timezone
 
-from backend.app.database.models import MarkScheme, Question
+from backend.app.database.models import MarkScheme, Paper, Question
 from backend.app.services.question_extractor import UNKNOWN_SYMBOL
+
+PAPER_PENDING = "pending_review"
+PAPER_PUBLISHED = "published"
 
 
 class ReviewError(Exception):
     """Raised when a review action is not allowed in the current state."""
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
 
 
 def build_questions_from_extraction(extracted_questions: list[dict]) -> list[Question]:
@@ -48,10 +59,44 @@ def build_questions_from_extraction(extracted_questions: list[dict]) -> list[Que
     return questions
 
 
-def _send_back_to_review(question: Question) -> None:
-    question.verification_status = "pending_review"
-    question.verified_at = None
-    question.published_at = None
+def _unpublish_paper(paper: Paper | None) -> None:
+    """Take a paper out of student practice so it can be checked again."""
+    if paper is None or paper.verification_status != PAPER_PUBLISHED:
+        return
+
+    paper.verification_status = PAPER_PENDING
+    for question in paper.questions:
+        if question.verification_status == "published":
+            question.verification_status = "verified"
+            question.published_at = None
+
+
+def add_question(paper: Paper, question_number: str, question_text: str,
+                 marks: int, page_number: int | None,
+                 question_type: str | None) -> Question:
+    """Add a question the extractor missed, typed in by an administrator."""
+    question_number = question_number.strip()
+    question_text = question_text.strip()
+
+    if not question_number or not question_text:
+        raise ReviewError("Question number and text are required.")
+
+    if any(q.question_number == question_number for q in paper.questions):
+        raise ReviewError(f"Question {question_number} already exists in this paper.")
+
+    question = Question(
+        question_number=question_number,
+        question_text=question_text,
+        marks=marks,
+        page_number=page_number,
+        question_type=question_type,
+        order_index=max((q.order_index for q in paper.questions), default=0) + 1,
+        extraction_warnings=["Added manually by an administrator."],
+        verification_status="pending_review",
+    )
+    paper.questions.append(question)
+    _unpublish_paper(paper)
+    return question
 
 
 def update_question(question: Question, changes: dict) -> Question:
@@ -71,7 +116,10 @@ def update_question(question: Question, changes: dict) -> Question:
 
     # A changed question must be checked again before students see it.
     if content_changed and question.verification_status != "rejected":
-        _send_back_to_review(question)
+        _unpublish_paper(question.paper)
+        question.verification_status = "pending_review"
+        question.verified_at = None
+        question.published_at = None
 
     return question
 
@@ -94,34 +142,16 @@ def verify_question(question: Question) -> Question:
         raise ReviewError("Enter the marks before verifying.")
 
     question.verification_status = "verified"
-    question.verified_at = datetime.now(timezone.utc)
+    question.verified_at = _now()
     return question
 
 
 def reject_question(question: Question) -> Question:
     """Reject a candidate that is not a real question (or is unusable)."""
+    _unpublish_paper(question.paper)
     question.verification_status = "rejected"
     question.verified_at = None
     question.published_at = None
-    return question
-
-
-def publish_question(question: Question) -> Question:
-    """Make a verified question available for student practice."""
-    if question.verification_status == "published":
-        return question
-
-    if question.verification_status != "verified":
-        raise ReviewError("Only verified questions can be published.")
-
-    mark_scheme = question.mark_scheme
-    if mark_scheme is None or mark_scheme.verification_status != "verified":
-        raise ReviewError(
-            "The answer key must be entered and verified before publishing."
-        )
-
-    question.verification_status = "published"
-    question.published_at = datetime.now(timezone.utc)
     return question
 
 
@@ -130,7 +160,12 @@ def save_mark_scheme(question: Question, accepted_answers: list[str],
     """Create or replace the answer key for a question (needs verifying)."""
     answers = [answer.strip() for answer in accepted_answers if answer.strip()]
     if not answers:
-        raise ReviewError("Enter at least one accepted answer.")
+        raise ReviewError(
+            f"Question {question.question_number}: enter at least one accepted answer."
+        )
+
+    # A published paper must not stay live with an unchecked answer key.
+    _unpublish_paper(question.paper)
 
     if question.mark_scheme is None:
         question.mark_scheme = MarkScheme(accepted_answers=[], marking_guidance=[])
@@ -141,12 +176,39 @@ def save_mark_scheme(question: Question, accepted_answers: list[str],
     mark_scheme.verification_status = "pending_review"
     mark_scheme.verified_at = None
 
-    # A published question must not stay live with an unchecked answer key.
-    if question.verification_status == "published":
-        question.verification_status = "verified"
-        question.published_at = None
-
     return mark_scheme
+
+
+def import_mark_schemes(paper: Paper, entries: list[dict]) -> int:
+    """
+    Import the answer key for several questions at once, e.g. typed up from
+    the official mark scheme. Every entry is checked before anything is
+    saved, so a mistake in one entry changes nothing.
+
+    Each entry: {"question_number", "accepted_answers", "marking_guidance"}.
+    Imported answer keys still need verifying one by one.
+    """
+    questions_by_number = {q.question_number: q for q in paper.questions}
+    seen_numbers = set()
+
+    for entry in entries:
+        number = str(entry["question_number"]).strip()
+        if number not in questions_by_number:
+            raise ReviewError(f"Question {number} is not in this paper.")
+        if number in seen_numbers:
+            raise ReviewError(f"Question {number} appears more than once.")
+        if not any(answer.strip() for answer in entry["accepted_answers"]):
+            raise ReviewError(f"Question {number}: enter at least one accepted answer.")
+        seen_numbers.add(number)
+
+    for entry in entries:
+        save_mark_scheme(
+            questions_by_number[str(entry["question_number"]).strip()],
+            entry["accepted_answers"],
+            entry.get("marking_guidance", []),
+        )
+
+    return len(entries)
 
 
 def verify_mark_scheme(question: Question) -> MarkScheme:
@@ -156,5 +218,43 @@ def verify_mark_scheme(question: Question) -> MarkScheme:
         raise ReviewError("This question has no answer key yet.")
 
     mark_scheme.verification_status = "verified"
-    mark_scheme.verified_at = datetime.now(timezone.utc)
+    mark_scheme.verified_at = _now()
     return mark_scheme
+
+
+def get_publish_blockers(paper: Paper) -> list[str]:
+    """List everything that still stops the paper from being published."""
+    blockers = []
+    required = [q for q in paper.questions if q.verification_status != "rejected"]
+
+    if not required:
+        blockers.append("The paper has no questions to publish.")
+
+    for question in sorted(required, key=lambda q: q.order_index):
+        label = f"Question {question.question_number}"
+        if question.verification_status not in ("verified", "published"):
+            blockers.append(f"{label} is not verified.")
+        if question.mark_scheme is None:
+            blockers.append(f"{label} has no mark scheme.")
+        elif question.mark_scheme.verification_status != "verified":
+            blockers.append(f"{label} mark scheme is not verified.")
+
+    return blockers
+
+
+def publish_paper(paper: Paper) -> Paper:
+    """Publish a fully verified paper and its questions for student practice."""
+    blockers = get_publish_blockers(paper)
+    if blockers:
+        raise ReviewError(
+            "The paper cannot be published yet: " + " ".join(blockers)
+        )
+
+    published_at = _now()
+    for question in paper.questions:
+        if question.verification_status == "verified":
+            question.verification_status = "published"
+            question.published_at = published_at
+
+    paper.verification_status = PAPER_PUBLISHED
+    return paper

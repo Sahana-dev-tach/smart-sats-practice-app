@@ -9,10 +9,19 @@ from sqlalchemy.orm import Session
 from backend.app.database.database import get_db
 from backend.app.database.models.paper import Paper
 from backend.app.database.models.question import QUESTION_STATUSES, Question
-from backend.app.schemas.question import QuestionResponse
+from backend.app.schemas.question import (
+    MarkSchemeImport,
+    PaperReviewStatus,
+    QuestionCreate,
+    QuestionResponse,
+)
+from backend.app.services import question_review
 from backend.app.services.pdf_extractor import extract_text_from_pdf, render_page_png
 from backend.app.services.question_extractor import PdfExtractionError, extract_paper
-from backend.app.services.question_review import build_questions_from_extraction
+from backend.app.services.question_review import (
+    ReviewError,
+    build_questions_from_extraction,
+)
 
 router = APIRouter(prefix="/papers", tags=["Papers"])
 
@@ -219,6 +228,114 @@ def list_paper_questions(
         query = query.where(Question.verification_status == status)
 
     return db.scalars(query.order_by(Question.order_index)).all()
+
+
+@router.post("/{paper_id}/questions", response_model=QuestionResponse, status_code=201)
+def add_question(
+    paper_id: uuid.UUID,
+    new_question: QuestionCreate,
+    db: Session = Depends(get_db),
+):
+    """Add a question the extractor missed. It still needs verifying."""
+    paper = _get_paper_or_404(db, paper_id)
+
+    try:
+        question = question_review.add_question(
+            paper,
+            new_question.question_number,
+            new_question.question_text,
+            new_question.marks,
+            new_question.page_number,
+            new_question.question_type,
+        )
+    except ReviewError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    db.commit()
+    db.refresh(question)
+    return question
+
+
+@router.put("/{paper_id}/mark-schemes")
+def import_mark_schemes(
+    paper_id: uuid.UUID,
+    mark_scheme_import: MarkSchemeImport,
+    db: Session = Depends(get_db),
+):
+    """
+    Import the answer key for many questions at once (typed up from the
+    official mark scheme). Each answer key must still be verified.
+    """
+    paper = _get_paper_or_404(db, paper_id)
+
+    try:
+        imported = question_review.import_mark_schemes(
+            paper,
+            [entry.model_dump() for entry in mark_scheme_import.mark_schemes],
+        )
+    except ReviewError as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    db.commit()
+    return {"paper_id": str(paper.id), "mark_schemes_imported": imported}
+
+
+@router.get("/{paper_id}/review-status", response_model=PaperReviewStatus)
+def get_review_status(paper_id: uuid.UUID, db: Session = Depends(get_db)):
+    """Show review progress and what still blocks publishing."""
+    paper = _get_paper_or_404(db, paper_id)
+    blockers = question_review.get_publish_blockers(paper)
+
+    questions_by_status = {status: 0 for status in QUESTION_STATUSES}
+    for question in paper.questions:
+        questions_by_status[question.verification_status] += 1
+
+    return PaperReviewStatus(
+        paper_id=paper.id,
+        verification_status=paper.verification_status,
+        question_count=len(paper.questions),
+        questions_by_status=questions_by_status,
+        mark_schemes_verified=sum(
+            1
+            for q in paper.questions
+            if q.mark_scheme is not None
+            and q.mark_scheme.verification_status == "verified"
+        ),
+        can_publish=not blockers,
+        blockers=blockers,
+    )
+
+
+@router.post("/{paper_id}/publish")
+def publish_paper(paper_id: uuid.UUID, db: Session = Depends(get_db)):
+    """
+    Publish the paper for student practice. Refused (409) while any
+    question or mark scheme is still waiting for verification.
+    """
+    paper = _get_paper_or_404(db, paper_id)
+
+    try:
+        question_review.publish_paper(paper)
+    except ReviewError as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "message": "The paper cannot be published yet.",
+                "blockers": question_review.get_publish_blockers(paper),
+            },
+        ) from exc
+
+    db.commit()
+    db.refresh(paper)
+
+    return {
+        "paper_id": str(paper.id),
+        "verification_status": paper.verification_status,
+        "questions_published": sum(
+            1 for q in paper.questions if q.verification_status == "published"
+        ),
+    }
 
 
 @router.get("/{paper_id}/pages/{page_number}/image")

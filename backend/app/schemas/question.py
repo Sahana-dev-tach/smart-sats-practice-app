@@ -13,11 +13,41 @@ class QuestionUpdate(BaseModel):
     show_your_method: bool | None = None
 
 
+class QuestionCreate(BaseModel):
+    """A question the extractor missed, typed in from the original PDF."""
+
+    question_number: str = Field(min_length=1, max_length=20)
+    question_text: str = Field(min_length=1)
+    marks: int = Field(ge=1, le=10)
+    page_number: int | None = Field(default=None, ge=1)
+    question_type: str | None = Field(default=None, max_length=50)
+
+
 class MarkSchemeInput(BaseModel):
     """Answer key typed in by an administrator from the official mark scheme."""
 
     accepted_answers: list[str] = Field(min_length=1)
     marking_guidance: list[str] = Field(default_factory=list)
+
+
+class MarkSchemeImportEntry(MarkSchemeInput):
+    question_number: str = Field(min_length=1, max_length=20)
+
+
+class MarkSchemeImport(BaseModel):
+    """The answer key for many questions of one paper at once."""
+
+    mark_schemes: list[MarkSchemeImportEntry] = Field(min_length=1)
+
+
+class PaperReviewStatus(BaseModel):
+    paper_id: uuid.UUID
+    verification_status: str
+    question_count: int
+    questions_by_status: dict[str, int]
+    mark_schemes_verified: int
+    can_publish: bool
+    blockers: list[str]
 
 
 class MarkSchemeResponse(BaseModel):
