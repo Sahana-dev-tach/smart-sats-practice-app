@@ -10,7 +10,7 @@ include papers that are still being reviewed.
 
 from pathlib import Path
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
 from backend.app.database.models import Paper, Question
@@ -19,10 +19,17 @@ from backend.app.services.question_review import get_review_progress
 
 
 def list_published_papers(db: Session, subject: str = "Maths") -> list[dict]:
-    """Published papers, newest first, with the number and marks of their published questions."""
+    """
+    Published papers, newest first, with the number and marks of their
+    published questions. The subject is matched without regard to capitals
+    or surrounding spaces, so a paper uploaded as "maths" is still listed.
+    """
     papers = db.scalars(
         select(Paper)
-        .where(Paper.verification_status == "published", Paper.subject == subject)
+        .where(
+            Paper.verification_status == "published",
+            func.lower(func.trim(Paper.subject)) == subject.strip().lower(),
+        )
         .order_by(Paper.year.desc(), Paper.paper_number)
     ).all()
 
