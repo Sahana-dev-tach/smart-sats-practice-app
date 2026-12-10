@@ -317,6 +317,15 @@ export async function bulkVerifyQuestions(paperId, questionIds) {
   return response.data;
 }
 
+/*
+  Calculated answers (Python, never AI) to pre-fill the answer keys. Nothing
+  is saved: each must be checked against the official mark scheme.
+*/
+export async function getAnswerSuggestions(paperId) {
+  const response = await api.get(`/papers/${paperId}/answer-suggestions`, adminConfig());
+  return response.data;
+}
+
 /* entries: [{ question_number, accepted_answers, marking_guidance }] */
 export async function importMarkSchemes(paperId, entries) {
   const response = await api.put(`/papers/${paperId}/mark-schemes`, { mark_schemes: entries }, adminConfig());

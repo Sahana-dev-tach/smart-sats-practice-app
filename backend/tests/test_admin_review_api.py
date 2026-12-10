@@ -319,6 +319,38 @@ def test_editing_a_verified_answer_key_needs_review_again(paper):
     assert response.json()["mark_scheme"]["verification_status"] == "pending_review"
 
 
+# --- Calculated answer suggestions ---------------------------------------------
+
+def test_answer_suggestions_are_calculated_but_not_saved(paper):
+    import_answers(paper["id"], {"3": "869"})  # typed wrongly: 904 − 8 is 896
+
+    response = client.get(f"/papers/{paper['id']}/answer-suggestions")
+
+    assert response.status_code == 200
+    suggestions = {s["question_number"]: s for s in response.json()}
+    assert suggestions["1"]["accepted_answers"] == ["71"]
+    assert suggestions["2"]["accepted_answers"] == []
+    assert "[?]" in suggestions["2"]["reason"]
+    assert suggestions["3"]["accepted_answers"] == ["896"]
+    assert suggestions["3"]["saved_key_accepts_calculated"] is False
+
+    # Nothing was saved or verified by asking for suggestions.
+    questions = {x["question_number"]: x for x in client.get(f"/papers/{paper['id']}/questions").json()}
+    assert questions["1"]["mark_scheme"] is None
+    assert questions["3"]["mark_scheme"]["accepted_answers"] == ["869"]
+    assert questions["3"]["mark_scheme"]["verification_status"] == "pending_review"
+
+
+def test_answer_suggestions_need_the_admin_token(real_admin_check, monkeypatch):
+    monkeypatch.setenv(dependencies.ADMIN_TOKEN_ENV_VARIABLE, ADMIN_TOKEN)
+
+    assert client.get(f"/papers/{uuid.uuid4()}/answer-suggestions").status_code == 401
+
+
+def test_answer_suggestions_for_unknown_paper(db_session):
+    assert client.get(f"/papers/{uuid.uuid4()}/answer-suggestions").status_code == 404
+
+
 # --- Renumbering -------------------------------------------------------------
 
 def test_renumber_question(paper):
