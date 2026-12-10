@@ -59,3 +59,11 @@ def render_page_png(
             clip=clip_rect,
         )
         return pixmap.tobytes("png")
+
+def count_pdf_pages(file_path: str) -> int | None:
+    """The number of pages in the PDF, or None if it is missing or unreadable."""
+    try:
+        with pymupdf.open(file_path) as pdf:
+            return pdf.page_count
+    except Exception:
+        return None

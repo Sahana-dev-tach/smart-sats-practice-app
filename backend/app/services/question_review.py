@@ -5,13 +5,17 @@ Rules:
 - Extracted questions always start as "pending_review".
 - A question can only be verified when it has text, marks, and no
   unresolved "[?]" symbols left by the extractor.
-- Changing the text or marks sends a question back to "pending_review".
+- Changing the number, text or marks sends a question back to "pending_review".
+- A rejected question must be restored before it can be verified again.
 - The answer key (mark scheme) is entered and verified separately.
 - A paper can only be published when every question that has not been
   rejected is verified and has a verified mark scheme. Publishing the paper
   publishes those questions for student practice.
 - Any change to a published paper's questions or answer keys takes the
   paper out of practice until it is published again.
+- Bulk verification only touches the items an administrator selected. Each
+  item goes through the same checks as verifying it alone; items that fail
+  are skipped with the reason, and nothing is ever published by it.
 
 Nothing here generates questions or answers: all content comes from the
 PDF or from an administrator.
@@ -19,7 +23,10 @@ PDF or from an administrator.
 
 from datetime import datetime, timezone
 
+import uuid
+
 from backend.app.database.models import MarkScheme, Paper, Question
+from backend.app.database.models.question import QUESTION_STATUSES
 from backend.app.services.question_extractor import UNKNOWN_SYMBOL
 
 PAPER_PENDING = "pending_review"
@@ -103,6 +110,20 @@ def update_question(question: Question, changes: dict) -> Question:
     """Apply an administrator's corrections to a question."""
     content_changed = False
 
+    # The number is checked first: mark schemes are imported by number, so
+    # two questions of one paper must never share it.
+    if changes.get("question_number") is not None:
+        new_number = changes["question_number"].strip()
+        if not new_number:
+            raise ReviewError("Question number cannot be empty.")
+        if new_number != question.question_number:
+            other_questions = question.paper.questions if question.paper else []
+            if any(q is not question and q.question_number == new_number
+                   for q in other_questions):
+                raise ReviewError(f"Question {new_number} already exists in this paper.")
+            question.question_number = new_number
+            content_changed = True
+
     for field in ("question_text", "marks", "question_type", "show_your_method"):
         if field in changes and changes[field] is not None:
             new_value = changes[field]
@@ -129,6 +150,9 @@ def verify_question(question: Question) -> Question:
     if question.verification_status == "published":
         raise ReviewError("The question is already published.")
 
+    if question.verification_status == "rejected":
+        raise ReviewError("The question is rejected. Restore it before verifying.")
+
     if not question.question_text.strip():
         raise ReviewError("Add the question text before verifying.")
 
@@ -150,6 +174,19 @@ def reject_question(question: Question) -> Question:
     """Reject a candidate that is not a real question (or is unusable)."""
     _unpublish_paper(question.paper)
     question.verification_status = "rejected"
+    question.verified_at = None
+    question.published_at = None
+    return question
+
+
+def restore_question(question: Question) -> Question:
+    """Bring back a question that was rejected by mistake. It needs verifying again."""
+    if question.verification_status != "rejected":
+        raise ReviewError("Only a rejected question can be restored.")
+
+    # The paper now has one more question to check, so it cannot stay published.
+    _unpublish_paper(question.paper)
+    question.verification_status = "pending_review"
     question.verified_at = None
     question.published_at = None
     return question
@@ -217,9 +254,91 @@ def verify_mark_scheme(question: Question) -> MarkScheme:
     if mark_scheme is None:
         raise ReviewError("This question has no answer key yet.")
 
+    if question.verification_status == "rejected":
+        raise ReviewError("The question is rejected, so its answer key is not used.")
+
     mark_scheme.verification_status = "verified"
     mark_scheme.verified_at = _now()
     return mark_scheme
+
+
+def _bulk_verify(paper: Paper, question_ids: list[uuid.UUID], is_verified, verify) -> list[dict]:
+    """
+    Verify the selected items of one paper, one at a time, with the same
+    checks as verifying each alone. A failed check skips that item only.
+    The caller saves all the changes together, in one transaction.
+    """
+    questions_by_id = {q.id: q for q in paper.questions}
+    results = []
+
+    # dict.fromkeys drops repeated ids but keeps the administrator's order.
+    for question_id in dict.fromkeys(question_ids):
+        question = questions_by_id.get(question_id)
+        item = {
+            "question_id": question_id,
+            "question_number": question.question_number if question else None,
+            "result": "skipped",
+            "reason": None,
+        }
+
+        if question is None:
+            item["reason"] = "This question is not in this paper."
+        elif is_verified(question):
+            item["result"] = "already_verified"
+        else:
+            try:
+                verify(question)
+                item["result"] = "verified"
+            except ReviewError as exc:
+                item["reason"] = str(exc)
+
+        results.append(item)
+
+    return results
+
+
+def bulk_verify_questions(paper: Paper, question_ids: list[uuid.UUID]) -> list[dict]:
+    """Verify the questions an administrator selected after checking them."""
+    return _bulk_verify(
+        paper,
+        question_ids,
+        is_verified=lambda q: q.verification_status in ("verified", "published"),
+        verify=verify_question,
+    )
+
+
+def bulk_verify_mark_schemes(paper: Paper, question_ids: list[uuid.UUID]) -> list[dict]:
+    """Verify the answer keys of the questions an administrator selected."""
+    return _bulk_verify(
+        paper,
+        question_ids,
+        is_verified=lambda q: (
+            q.mark_scheme is not None
+            and q.mark_scheme.verification_status == "verified"
+        ),
+        verify=verify_mark_scheme,
+    )
+
+
+def get_review_progress(paper: Paper) -> dict:
+    """How far the review of a paper has got, for the admin screens."""
+    questions_by_status = {status: 0 for status in QUESTION_STATUSES}
+    for question in paper.questions:
+        questions_by_status[question.verification_status] += 1
+
+    blockers = get_publish_blockers(paper)
+    return {
+        "question_count": len(paper.questions),
+        "questions_by_status": questions_by_status,
+        "mark_schemes_verified": sum(
+            1
+            for q in paper.questions
+            if q.mark_scheme is not None
+            and q.mark_scheme.verification_status == "verified"
+        ),
+        "can_publish": not blockers,
+        "blockers": blockers,
+    }
 
 
 def get_publish_blockers(paper: Paper) -> list[str]:

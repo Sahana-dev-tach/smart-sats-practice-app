@@ -1,0 +1,57 @@
+/*
+  Design tokens: every colour, size and spacing used by the app.
+  Change them here and the whole app follows.
+*/
+
+:root {
+  /* Brand colours */
+  --colour-primary: #6c4cf1;        /* purple: main buttons, links */
+  --colour-primary-dark: #4f32cc;
+  --colour-primary-soft: #ece8ff;
+
+  --colour-sunny: #ffc83d;          /* yellow: stars, rewards */
+  --colour-sunny-soft: #fff4d6;
+  --colour-mint: #1e9e62;           /* green: correct, progress */
+  --colour-mint-soft: #dcf7e9;
+  --colour-coral: #e5484d;          /* red: mistakes, warnings */
+  --colour-coral-soft: #ffe5e5;
+  --colour-sky: #2f80ed;            /* blue: information, timer */
+  --colour-sky-soft: #e1efff;
+  --colour-peach-soft: #ffeadb;
+
+  /* Text and surfaces */
+  --colour-text: #1f1d3d;
+  --colour-text-muted: #5d5a7a;
+  --colour-background: #f6f3ff;
+  --colour-surface: #ffffff;
+  --colour-border: #e4def8;
+
+  /* Type */
+  --font-family: "Nunito Variable", "Nunito", "Segoe UI", system-ui, sans-serif;
+  --font-size-small: 1rem;          /* 16px */
+  --font-size-body: 1.125rem;       /* 18px: easy to read for 8-11 year olds */
+  --font-size-large: 1.375rem;
+  --font-size-title: clamp(1.75rem, 4vw, 2.5rem);
+  --font-size-question: clamp(1.75rem, 5vw, 2.75rem);
+
+  /* Shape and space */
+  --radius-small: 12px;
+  --radius-medium: 20px;
+  --radius-large: 28px;
+  --radius-round: 999px;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --space-7: 48px;
+
+  /* Touch targets: at least 52px tall for small fingers */
+  --tap-size: 52px;
+
+  --shadow-soft: 0 8px 24px rgba(76, 52, 180, 0.1);
+  --shadow-lifted: 0 14px 32px rgba(76, 52, 180, 0.18);
+
+  --page-width: 1100px;
+}

@@ -1,21 +1,34 @@
+"""
+Papers: the published list for students, and everything administrators
+use to upload, review and publish a paper.
+
+Only GET /papers/published is open to students. Every other route needs the
+admin token (see backend/app/api/dependencies.py), because admin responses
+include answer keys and papers that are still being checked.
+"""
 
 import uuid
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile
+from fastapi.responses import FileResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from backend.app.api.dependencies import require_admin
 from backend.app.database.database import get_db
 from backend.app.database.models.paper import Paper
 from backend.app.database.models.question import QUESTION_STATUSES, Question
 from backend.app.schemas.question import (
+    BulkVerifyRequest,
+    BulkVerifyResponse,
     MarkSchemeImport,
     PaperReviewStatus,
     QuestionCreate,
     QuestionResponse,
 )
-from backend.app.services import question_review
+from backend.app.schemas.paper import PaperDetail, PaperSummary, PublishedPaper
+from backend.app.services import papers, question_review
 from backend.app.services.pdf_extractor import extract_text_from_pdf, render_page_png
 from backend.app.services.question_extractor import PdfExtractionError, extract_paper
 from backend.app.services.question_review import (
@@ -29,6 +42,9 @@ UPLOAD_DIR = Path("data/uploads")
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 
 MAX_FILE_SIZE = 10 * 1024 * 1024  # 10 MB
+
+# Added to every route only administrators may use.
+ADMIN_ONLY = [Depends(require_admin)]
 
 OGL_LICENCE = "Open Government Licence v3.0"
 OGL_ATTRIBUTION = (
@@ -44,7 +60,63 @@ def _get_paper_or_404(db: Session, paper_id: uuid.UUID) -> Paper:
     return paper
 
 
-@router.post("/upload")
+def _bulk_response(paper: Paper, results: list[dict]) -> dict:
+    def count(result: str) -> int:
+        return sum(1 for item in results if item["result"] == result)
+
+    return {
+        "paper_id": paper.id,
+        "verified": count("verified"),
+        "already_verified": count("already_verified"),
+        "skipped": count("skipped"),
+        "results": results,
+    }
+
+
+def _commit_or_rollback(db: Session) -> None:
+    """Save a bulk change in one transaction: all of it, or none of it."""
+    try:
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+
+
+@router.get("/published", response_model=list[PublishedPaper])
+def list_published_papers(db: Session = Depends(get_db)):
+    """Papers students can practise, newest first. No questions or answers."""
+    return papers.list_published_papers(db)
+
+
+@router.get("", response_model=list[PaperSummary], dependencies=ADMIN_ONLY)
+def list_all_papers(db: Session = Depends(get_db)):
+    """Every uploaded paper, newest first, with its review progress."""
+    return papers.list_all_papers(db)
+
+
+@router.get("/{paper_id}", response_model=PaperDetail, dependencies=ADMIN_ONLY)
+def get_paper(paper_id: uuid.UUID, db: Session = Depends(get_db)):
+    """One paper for the review screen, with what still blocks publishing."""
+    return papers.get_paper_detail(_get_paper_or_404(db, paper_id))
+
+
+@router.get("/{paper_id}/file", dependencies=ADMIN_ONLY)
+def get_paper_file(paper_id: uuid.UUID, db: Session = Depends(get_db)):
+    """The original uploaded PDF, shown in the browser (not downloaded)."""
+    paper = _get_paper_or_404(db, paper_id)
+
+    if not Path(paper.file_path).exists():
+        raise HTTPException(status_code=404, detail="The original PDF file is missing.")
+
+    return FileResponse(
+        paper.file_path,
+        media_type="application/pdf",
+        filename=f"{paper.title}.pdf",
+        content_disposition_type="inline",
+    )
+
+
+@router.post("/upload", dependencies=ADMIN_ONLY)
 async def upload_paper(
     title: str = Form(...),
     subject: str = Form(...),
@@ -133,13 +205,15 @@ async def upload_paper(
             year=year,
             paper_number=paper_number,
             file_path=str(file_path),
-            source_name=(source_name or "").strip() or extraction["metadata"]["author"],
+            source_name=(source_name or "").strip(
+            ) or extraction["metadata"]["author"],
             source_url=(source_url or "").strip() or None,
             licence=paper_licence,
             attribution=paper_attribution,
             verification_status="pending_review",
         )
-        paper.questions = build_questions_from_extraction(extraction["questions"])
+        paper.questions = build_questions_from_extraction(
+            extraction["questions"])
 
         db.add(paper)
         db.commit()
@@ -159,7 +233,8 @@ async def upload_paper(
             "licence": paper.licence,
             "attribution": paper.attribution,
             "page_types": [
-                {"page_number": page["page_number"], "page_type": page["page_type"]}
+                {"page_number": page["page_number"],
+                    "page_type": page["page_type"]}
                 for page in extraction["pages"]
             ],
             "questions_extracted": len(paper.questions),
@@ -205,15 +280,15 @@ async def upload_paper(
         await file.close()
 
 
-@router.get("/{paper_id}/questions", response_model=list[QuestionResponse])
+@router.get("/{paper_id}/questions", response_model=list[QuestionResponse], dependencies=ADMIN_ONLY)
 def list_paper_questions(
     paper_id: uuid.UUID,
     status: str | None = None,
     db: Session = Depends(get_db),
 ):
     """
-    List a paper's questions in order. Use ?status=published to get only
-    the questions that students may practise.
+    List a paper's questions in order, with their answer keys. Use
+    ?status=published to get only the questions students may practise.
     """
     _get_paper_or_404(db, paper_id)
 
@@ -230,7 +305,12 @@ def list_paper_questions(
     return db.scalars(query.order_by(Question.order_index)).all()
 
 
-@router.post("/{paper_id}/questions", response_model=QuestionResponse, status_code=201)
+@router.post(
+    "/{paper_id}/questions",
+    response_model=QuestionResponse,
+    status_code=201,
+    dependencies=ADMIN_ONLY,
+)
 def add_question(
     paper_id: uuid.UUID,
     new_question: QuestionCreate,
@@ -256,7 +336,7 @@ def add_question(
     return question
 
 
-@router.put("/{paper_id}/mark-schemes")
+@router.put("/{paper_id}/mark-schemes", dependencies=ADMIN_ONLY)
 def import_mark_schemes(
     paper_id: uuid.UUID,
     mark_scheme_import: MarkSchemeImport,
@@ -281,33 +361,62 @@ def import_mark_schemes(
     return {"paper_id": str(paper.id), "mark_schemes_imported": imported}
 
 
-@router.get("/{paper_id}/review-status", response_model=PaperReviewStatus)
+@router.post(
+    "/{paper_id}/questions/verify",
+    response_model=BulkVerifyResponse,
+    dependencies=ADMIN_ONLY,
+)
+def bulk_verify_questions(
+    paper_id: uuid.UUID,
+    selection: BulkVerifyRequest,
+    db: Session = Depends(get_db),
+):
+    """
+    Verify the questions the administrator selected after checking them
+    against the PDF. Questions that fail a check are skipped, with the
+    reason. Nothing is published.
+    """
+    paper = _get_paper_or_404(db, paper_id)
+    results = question_review.bulk_verify_questions(paper, selection.question_ids)
+    _commit_or_rollback(db)
+    return _bulk_response(paper, results)
+
+
+@router.post(
+    "/{paper_id}/mark-schemes/verify",
+    response_model=BulkVerifyResponse,
+    dependencies=ADMIN_ONLY,
+)
+def bulk_verify_mark_schemes(
+    paper_id: uuid.UUID,
+    selection: BulkVerifyRequest,
+    db: Session = Depends(get_db),
+):
+    """
+    Verify the answer keys of the selected questions after checking them
+    against the official mark scheme. Questions without an answer key, or
+    that are rejected, are skipped with the reason. Nothing is published.
+    """
+    paper = _get_paper_or_404(db, paper_id)
+    results = question_review.bulk_verify_mark_schemes(paper, selection.question_ids)
+    _commit_or_rollback(db)
+    return _bulk_response(paper, results)
+
+
+@router.get("/{paper_id}/review-status", response_model=PaperReviewStatus, dependencies=ADMIN_ONLY)
 def get_review_status(paper_id: uuid.UUID, db: Session = Depends(get_db)):
     """Show review progress and what still blocks publishing."""
     paper = _get_paper_or_404(db, paper_id)
-    blockers = question_review.get_publish_blockers(paper)
-
-    questions_by_status = {status: 0 for status in QUESTION_STATUSES}
-    for question in paper.questions:
-        questions_by_status[question.verification_status] += 1
+    progress = question_review.get_review_progress(paper)
 
     return PaperReviewStatus(
         paper_id=paper.id,
         verification_status=paper.verification_status,
-        question_count=len(paper.questions),
-        questions_by_status=questions_by_status,
-        mark_schemes_verified=sum(
-            1
-            for q in paper.questions
-            if q.mark_scheme is not None
-            and q.mark_scheme.verification_status == "verified"
-        ),
-        can_publish=not blockers,
-        blockers=blockers,
+        **progress,
     )
 
 
-@router.post("/{paper_id}/publish")
+@router.post("/{paper_id}/publish", dependencies=ADMIN_ONLY)
 def publish_paper(paper_id: uuid.UUID, db: Session = Depends(get_db)):
     """
     Publish the paper for student practice. Refused (409) while any
@@ -338,7 +447,7 @@ def publish_paper(paper_id: uuid.UUID, db: Session = Depends(get_db)):
     }
 
 
-@router.get("/{paper_id}/pages/{page_number}/image")
+@router.get("/{paper_id}/pages/{page_number}/image", dependencies=ADMIN_ONLY)
 def get_paper_page_image(
     paper_id: uuid.UUID,
     page_number: int,
@@ -348,7 +457,8 @@ def get_paper_page_image(
     paper = _get_paper_or_404(db, paper_id)
 
     if not Path(paper.file_path).exists():
-        raise HTTPException(status_code=404, detail="The original PDF file is missing.")
+        raise HTTPException(
+            status_code=404, detail="The original PDF file is missing.")
 
     try:
         png = render_page_png(paper.file_path, page_number)
