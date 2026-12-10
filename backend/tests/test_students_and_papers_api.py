@@ -87,6 +87,17 @@ def test_list_published_papers(db):
     assert "19648" not in response.text
 
 
+def test_subject_is_matched_without_regard_to_capitals(db):
+    """A paper uploaded with the subject "maths" is still listed for Maths."""
+    paper = make_paper(db)
+    paper.subject = " maths "
+    db.commit()
+
+    listed = [p["paper_id"] for p in client.get("/papers/published").json()]
+
+    assert str(paper.id) in listed
+
+
 def test_api_and_mcp_tool_list_the_same_papers(db, monkeypatch):
     monkeypatch.setenv(access_control.SECRET_ENV_VARIABLE, "test-secret-for-paper-listing-0123456789")
     make_paper(db)

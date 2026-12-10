@@ -5,6 +5,7 @@ import {
   bulkVerifyMarkSchemes,
   bulkVerifyQuestions,
   getAdminPaper,
+  getAnswerSuggestions,
   importMarkSchemes,
   listPaperQuestions,
   publishPaper,
@@ -25,6 +26,7 @@ vi.mock("../../services/api", () => ({
   restoreQuestion: vi.fn(),
   bulkVerifyQuestions: vi.fn(),
   importMarkSchemes: vi.fn(),
+  getAnswerSuggestions: vi.fn(),
   saveMarkScheme: vi.fn(),
   verifyMarkScheme: vi.fn(),
   bulkVerifyMarkSchemes: vi.fn(),
@@ -98,6 +100,18 @@ const QUESTIONS = [
   makeQuestion(4, { question_text: "Turn over", verification_status: "rejected" }),
 ];
 
+const SUGGESTIONS = [
+  { question_id: "q1", question_number: "1", accepted_answers: ["71"], reason: null, saved_key_accepts_calculated: true },
+  {
+    question_id: "q2",
+    question_number: "2",
+    accepted_answers: [],
+    reason: "Replace the [?] in the question first.",
+    saved_key_accepts_calculated: null,
+  },
+  { question_id: "q3", question_number: "3", accepted_answers: ["896"], reason: null, saved_key_accepts_calculated: true },
+];
+
 function loadPaper(paper = PAPER, questions = QUESTIONS) {
   getAdminPaper.mockResolvedValue(paper);
   listPaperQuestions.mockResolvedValue(questions);
@@ -119,6 +133,7 @@ describe("AdminPaperReviewPage", () => {
     sessionStorage.clear();
     setAdminToken("the-admin-token");
     loadPaper();
+    getAnswerSuggestions.mockResolvedValue(SUGGESTIONS);
   });
 
   it("shows the paper, its progress and the original PDF", async () => {
@@ -262,6 +277,7 @@ describe("AdminPaperReviewPage", () => {
       const user = await openReview();
       await user.click(screen.getByRole("tab", { name: "Mark schemes" }));
 
+      await user.click(screen.getByText("Paste answer keys as text instead"));
       await user.type(screen.getByLabelText("Answer keys"), "2: 4992\n3: 896; 896.0 | Accept 896.0");
       await user.click(screen.getByRole("button", { name: "Import 2 answer keys" }));
       const dialog = screen.getByRole("dialog", { name: "Import 2 answer keys?" });
@@ -278,6 +294,7 @@ describe("AdminPaperReviewPage", () => {
       const user = await openReview();
       await user.click(screen.getByRole("tab", { name: "Mark schemes" }));
 
+      await user.click(screen.getByText("Paste answer keys as text instead"));
       await user.type(screen.getByLabelText("Answer keys"), "4: 7\n9: 5");
 
       expect(screen.getByText("Not in this paper: question 9.")).toBeInTheDocument();
@@ -310,6 +327,63 @@ describe("AdminPaperReviewPage", () => {
       await user.click(within(questionRow(1)).getByRole("button", { name: "Save answer key" }));
 
       expect(saveMarkScheme).toHaveBeenCalledWith("q1", ["71", "seventy-one"], []);
+    });
+
+    it("pre-fills empty answer keys with calculated answers, without saving them", async () => {
+      const user = await openReview();
+      await user.click(screen.getByRole("tab", { name: "Mark schemes" }));
+
+      // Saved keys keep their own answers; question 2 cannot be calculated yet.
+      expect(await screen.findByLabelText("Accepted answers for Question 1")).toHaveValue("71");
+      expect(screen.getByLabelText("Accepted answers for Question 3")).toHaveValue("896");
+      expect(screen.getByLabelText("Accepted answers for Question 2")).toHaveValue("");
+      expect(screen.getByText(/Not calculated: Replace the \[\?\]/)).toBeInTheDocument();
+      expect(screen.queryByLabelText("Accepted answers for Question 4")).not.toBeInTheDocument(); // rejected
+      expect(screen.getByRole("button", { name: "Nothing to save" })).toBeDisabled();
+      expect(importMarkSchemes).not.toHaveBeenCalled();
+    });
+
+    it("saves typed and calculated answer keys together, after confirming", async () => {
+      loadPaper(PAPER, QUESTIONS.map((q) => (q.id === "q3" ? { ...q, mark_scheme: null } : q)));
+      importMarkSchemes.mockResolvedValue({ mark_schemes_imported: 2 });
+      const user = await openReview();
+      await user.click(screen.getByRole("tab", { name: "Mark schemes" }));
+
+      // Question 3 has no saved key, so its calculated answer is pre-filled.
+      expect(await screen.findByLabelText("Accepted answers for Question 3")).toHaveValue("896");
+      await user.type(screen.getByLabelText("Accepted answers for Question 2"), "4992");
+      await user.click(screen.getByRole("button", { name: "Save 2 answer keys" }));
+
+      const dialog = screen.getByRole("dialog", { name: "Save 2 answer keys?" });
+      expect(within(dialog).getByText(/1 answer was calculated, not taken from the official mark scheme/)).toBeInTheDocument();
+      expect(importMarkSchemes).not.toHaveBeenCalled();
+      await user.click(within(dialog).getByRole("button", { name: "Save" }));
+
+      expect(importMarkSchemes).toHaveBeenCalledWith("paper-1", [
+        { question_number: "2", accepted_answers: ["4992"], marking_guidance: [] },
+        { question_number: "3", accepted_answers: ["896"], marking_guidance: [] },
+      ]);
+    });
+
+    it("warns before replacing a verified answer key from the grid", async () => {
+      const user = await openReview();
+      await user.click(screen.getByRole("tab", { name: "Mark schemes" }));
+
+      await user.type(await screen.findByLabelText("Accepted answers for Question 1"), "; seventy-one");
+      await user.click(screen.getByRole("button", { name: "Save 1 answer key" }));
+
+      expect(within(screen.getByRole("dialog")).getByText(/replaces 1 saved answer key, including 1 verified/)).toBeInTheDocument();
+    });
+
+    it("flags a saved answer key that does not accept the calculated answer", async () => {
+      getAnswerSuggestions.mockResolvedValue([
+        { ...SUGGESTIONS[0], accepted_answers: ["72"], saved_key_accepts_calculated: false },
+        ...SUGGESTIONS.slice(1),
+      ]);
+      const user = await openReview();
+      await user.click(screen.getByRole("tab", { name: "Mark schemes" }));
+
+      expect(await screen.findByText(/Saved key does not accept the calculated answer/)).toHaveTextContent("72");
     });
 
     it("bulk verifies only the selected answer keys", async () => {

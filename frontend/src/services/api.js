@@ -16,6 +16,26 @@ const api = axios.create({
 });
 
 /*
+  FastAPI always replies with JSON (or a file). A web page means the call
+  never reached FastAPI: usually the dev server is not forwarding /api
+  (see vite.config.js) and answered with the app itself. Treat that as an
+  error, so no screen ever uses a web page as if it were data.
+*/
+export const NOT_API_RESPONSE = "NOT_API_RESPONSE";
+
+export function rejectWebPages(response) {
+  const contentType = String(response.headers?.["content-type"] || "");
+  if (contentType.includes("text/html")) {
+    const error = new Error("The API replied with a web page instead of data.");
+    error.code = NOT_API_RESPONSE;
+    return Promise.reject(error);
+  }
+  return response;
+}
+
+api.interceptors.response.use(rejectWebPages);
+
+/*
   Turn any error from an API call into a short, friendly sentence
   that can be shown to a child.
 */
@@ -200,6 +220,12 @@ function adminConfig(config = {}) {
   (the blockers themselves are read with getPublishBlockers).
 */
 export function getAdminErrorMessage(error) {
+  if (error?.code === NOT_API_RESPONSE) {
+    return (
+      "The backend could not be reached: /api answered with a web page. Check the backend is running, " +
+      "then restart the frontend with npm run dev in the frontend folder."
+    );
+  }
   if (!error?.response) {
     return getErrorMessage(error);
   }
@@ -288,6 +314,15 @@ export async function bulkVerifyQuestions(paperId, questionIds) {
     { question_ids: questionIds },
     adminConfig()
   );
+  return response.data;
+}
+
+/*
+  Calculated answers (Python, never AI) to pre-fill the answer keys. Nothing
+  is saved: each must be checked against the official mark scheme.
+*/
+export async function getAnswerSuggestions(paperId) {
+  const response = await api.get(`/papers/${paperId}/answer-suggestions`, adminConfig());
   return response.data;
 }
 

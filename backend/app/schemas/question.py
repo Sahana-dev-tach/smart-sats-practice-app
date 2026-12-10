@@ -67,6 +67,23 @@ class BulkVerifyResponse(BaseModel):
     results: list[BulkVerifyItem]
 
 
+class AnswerSuggestion(BaseModel):
+    """
+    A calculated answer for one question, to pre-fill its answer key. Never
+    an official answer: it must be checked against the official mark scheme.
+    """
+
+    question_id: uuid.UUID
+    question_number: str
+    # The forms a pupil may write it in, most usual first; [] if not calculated.
+    accepted_answers: list[str]
+    # Why there is no calculated answer; None when there is one.
+    reason: str | None
+    # Whether the saved answer key accepts the calculated answer (None if
+    # there is no saved key or no calculated answer).
+    saved_key_accepts_calculated: bool | None
+
+
 class PaperReviewStatus(BaseModel):
     paper_id: uuid.UUID
     verification_status: str

@@ -20,6 +20,7 @@ from backend.app.database.database import get_db
 from backend.app.database.models.paper import Paper
 from backend.app.database.models.question import QUESTION_STATUSES, Question
 from backend.app.schemas.question import (
+    AnswerSuggestion,
     BulkVerifyRequest,
     BulkVerifyResponse,
     MarkSchemeImport,
@@ -28,7 +29,7 @@ from backend.app.schemas.question import (
     QuestionResponse,
 )
 from backend.app.schemas.paper import PaperDetail, PaperSummary, PublishedPaper
-from backend.app.services import papers, question_review
+from backend.app.services import answer_calculator, papers, question_review
 from backend.app.services.pdf_extractor import extract_text_from_pdf, render_page_png
 from backend.app.services.question_extractor import PdfExtractionError, extract_paper
 from backend.app.services.question_review import (
@@ -401,6 +402,22 @@ def bulk_verify_mark_schemes(
     results = question_review.bulk_verify_mark_schemes(paper, selection.question_ids)
     _commit_or_rollback(db)
     return _bulk_response(paper, results)
+
+
+@router.get(
+    "/{paper_id}/answer-suggestions",
+    response_model=list[AnswerSuggestion],
+    dependencies=ADMIN_ONLY,
+)
+def get_answer_suggestions(paper_id: uuid.UUID, db: Session = Depends(get_db)):
+    """
+    Calculated answers for the paper's arithmetic questions, to pre-fill the
+    answer keys. Nothing is saved: an administrator checks each one against
+    the official mark scheme first. Questions that cannot be calculated get
+    the reason instead.
+    """
+    paper = _get_paper_or_404(db, paper_id)
+    return answer_calculator.suggest_answer_keys(paper)
 
 
 @router.get("/{paper_id}/review-status", response_model=PaperReviewStatus, dependencies=ADMIN_ONLY)

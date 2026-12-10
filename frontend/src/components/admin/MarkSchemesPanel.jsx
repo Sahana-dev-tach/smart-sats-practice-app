@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { bulkVerifyMarkSchemes, importMarkSchemes, saveMarkScheme, verifyMarkScheme } from "../../services/api";
 import { isRequired, markSchemeState, plural } from "../../services/adminReview";
+import AnswerKeyGrid from "./AnswerKeyGrid";
 import BulkActionBar from "./BulkActionBar";
 import BulkResultPanel from "./BulkResultPanel";
 import ConfirmDialog from "./ConfirmDialog";
@@ -61,7 +62,14 @@ export default function MarkSchemesPanel({ paper, questions, run, busy }) {
 
   return (
     <div className="stack">
-      <MarkSchemeImportForm questions={questions} onImport={importAnswers} busy={busy} />
+      <AnswerKeyGrid paper={paper} questions={questions} run={run} busy={busy} />
+
+      <details className="admin-details">
+        <summary>Paste answer keys as text instead</summary>
+        <MarkSchemeImportForm questions={questions} onImport={importAnswers} busy={busy} />
+      </details>
+
+      <h3 className="admin-subheading">Check and verify the answer keys</h3>
 
       <div className="admin-filters" role="group" aria-label="Show answer keys">
         {FILTERS.map(({ key, label }) => {
