@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <!-- Background (fills the whole square so the icon also works when masked) -->
+  <rect width="512" height="512" rx="112" fill="#6c4cf1"/>
+  <!-- Little maths stars -->
+  <path d="M96 120l8 18 20 3-15 13 4 20-17-10-17 10 4-20-15-13 20-3z" fill="#ffc83d"/>
+  <path d="M412 96l6 13 14 2-10 9 3 14-13-7-12 7 3-14-11-9 15-2z" fill="#ffffff" opacity="0.8"/>
+  <!-- Ollie the owl -->
+  <ellipse cx="256" cy="300" rx="132" ry="140" fill="#ffd166"/>
+  <ellipse cx="256" cy="338" rx="84" ry="88" fill="#fff4d6"/>
+  <path d="M146 196 l18 -62 44 46z" fill="#ffd166"/>
+  <path d="M366 196 l-18 -62 -44 46z" fill="#ffd166"/>
+  <circle cx="206" cy="262" r="48" fill="#ffffff"/>
+  <circle cx="306" cy="262" r="48" fill="#ffffff"/>
+  <circle cx="214" cy="266" r="22" fill="#2b2459"/>
+  <circle cx="298" cy="266" r="22" fill="#2b2459"/>
+  <circle cx="222" cy="258" r="7" fill="#ffffff"/>
+  <circle cx="306" cy="258" r="7" fill="#ffffff"/>
+  <path d="M240 306 h32 l-16 22z" fill="#ff8a3d"/>
+  <!-- Plus and times signs on the tummy -->
+  <path d="M232 360 h20 M242 350 v20" stroke="#6c4cf1" stroke-width="8" stroke-linecap="round"/>
+  <path d="M266 352 l14 14 M280 352 l-14 14" stroke="#ff6b6b" stroke-width="8" stroke-linecap="round"/>
+</svg>

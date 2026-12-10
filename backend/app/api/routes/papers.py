@@ -15,7 +15,8 @@ from backend.app.schemas.question import (
     QuestionCreate,
     QuestionResponse,
 )
-from backend.app.services import question_review
+from backend.app.schemas.paper import PublishedPaper
+from backend.app.services import papers, question_review
 from backend.app.services.pdf_extractor import extract_text_from_pdf, render_page_png
 from backend.app.services.question_extractor import PdfExtractionError, extract_paper
 from backend.app.services.question_review import (
@@ -42,6 +43,12 @@ def _get_paper_or_404(db: Session, paper_id: uuid.UUID) -> Paper:
     if paper is None:
         raise HTTPException(status_code=404, detail="Paper not found.")
     return paper
+
+
+@router.get("/published", response_model=list[PublishedPaper])
+def list_published_papers(db: Session = Depends(get_db)):
+    """Papers students can practise, newest first. No questions or answers."""
+    return papers.list_published_papers(db)
 
 
 @router.post("/upload")
@@ -133,13 +140,15 @@ async def upload_paper(
             year=year,
             paper_number=paper_number,
             file_path=str(file_path),
-            source_name=(source_name or "").strip() or extraction["metadata"]["author"],
+            source_name=(source_name or "").strip(
+            ) or extraction["metadata"]["author"],
             source_url=(source_url or "").strip() or None,
             licence=paper_licence,
             attribution=paper_attribution,
             verification_status="pending_review",
         )
-        paper.questions = build_questions_from_extraction(extraction["questions"])
+        paper.questions = build_questions_from_extraction(
+            extraction["questions"])
 
         db.add(paper)
         db.commit()
@@ -159,7 +168,8 @@ async def upload_paper(
             "licence": paper.licence,
             "attribution": paper.attribution,
             "page_types": [
-                {"page_number": page["page_number"], "page_type": page["page_type"]}
+                {"page_number": page["page_number"],
+                    "page_type": page["page_type"]}
                 for page in extraction["pages"]
             ],
             "questions_extracted": len(paper.questions),
@@ -348,7 +358,8 @@ def get_paper_page_image(
     paper = _get_paper_or_404(db, paper_id)
 
     if not Path(paper.file_path).exists():
-        raise HTTPException(status_code=404, detail="The original PDF file is missing.")
+        raise HTTPException(
+            status_code=404, detail="The original PDF file is missing.")
 
     try:
         png = render_page_png(paper.file_path, page_number)

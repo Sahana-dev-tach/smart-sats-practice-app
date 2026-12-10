@@ -11,6 +11,7 @@ from sqlalchemy import func, select
 from backend.app.database.database import SessionLocal
 from backend.app.database.models import Paper, Question, Topic
 from backend.app.schemas.practice_session import PracticeQuestion
+from backend.app.services import papers
 from mcp_server.tools.validation import check_filter_text, check_range, get_student_id, parse_id
 
 MAX_QUESTIONS = 20
@@ -22,27 +23,7 @@ def list_published_papers(access_token: str, subject: str = "Maths") -> list[dic
     subject = check_filter_text(subject, "subject") or "Maths"
 
     with SessionLocal() as db:
-        papers = db.scalars(
-            select(Paper)
-            .where(Paper.verification_status == "published", Paper.subject == subject)
-            .order_by(Paper.year.desc(), Paper.paper_number)
-        ).all()
-
-        result = []
-        for paper in papers:
-            published = [q for q in paper.questions if q.verification_status == "published"]
-            result.append(
-                {
-                    "paper_id": str(paper.id),
-                    "title": paper.title,
-                    "subject": paper.subject,
-                    "year": paper.year,
-                    "paper_number": paper.paper_number,
-                    "question_count": len(published),
-                    "total_marks": sum(q.marks for q in published),
-                }
-            )
-        return result
+        return papers.list_published_papers(db, subject)
 
 
 def get_published_questions(
