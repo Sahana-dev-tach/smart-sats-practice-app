@@ -45,6 +45,7 @@ Copy `.env.example` to `.env` and fill it in:
 ```
 DB_PASSWORD=choose-a-local-password
 AI_TOOL_ACCESS_SECRET=   # uv run python -c "import secrets; print(secrets.token_hex(32))"
+ADMIN_TOKEN=             # same command; needed to upload, review and publish papers
 OPENAI_API_KEY=          # only needed for the AI tutor
 OPENAI_MODEL=            # optional, default gpt-5.4-mini
 ```
@@ -90,6 +91,13 @@ npm run dev
 
 Open **http://localhost:5173**. If the backend runs on another address, set
 `BACKEND_URL` first, for example `BACKEND_URL=http://127.0.0.1:8010 npm run dev`.
+
+Administrators open **http://localhost:5173/admin** and sign in with the
+`ADMIN_TOKEN`. From there they upload a paper and check each question
+against the PDF: correct it, reject it, or select several to verify
+together. They then import the answer keys typed from the official mark
+scheme, check and verify those, and publish once nothing on the checklist
+is blocking it.
 
 To try the installable production build:
 
@@ -139,6 +147,11 @@ to skip them, run `OPENAI_API_KEY= uv run pytest backend mcp_server`.
   finished papers.
 - **No secrets in the frontend.** The browser only talks to `/api`. Keys
   stay on the server.
+- **Admin-only review.** Uploading, reviewing and publishing papers need the
+  `ADMIN_TOKEN` in an `X-Admin-Token` header, because those responses include
+  answer keys. Without a token on the server, these endpoints stay closed.
+  Bulk verification only touches the questions an administrator selected,
+  skips any that fail a check (with the reason), and never publishes.
 
 ## Project status
 

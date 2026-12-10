@@ -4,11 +4,12 @@
     const { data, loading, error, reload } = useApiData(() => listStudents(), []);
 
   `error` is already a friendly message. `reload` tries again.
+  Admin screens pass getAdminErrorMessage as formatError for exact messages.
 */
 import { useCallback, useEffect, useState } from "react";
 import { getErrorMessage } from "../services/api";
 
-export default function useApiData(load, dependencies) {
+export default function useApiData(load, dependencies, formatError = getErrorMessage) {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -26,7 +27,7 @@ export default function useApiData(load, dependencies) {
         if (!cancelled) setData(result);
       })
       .catch((loadError) => {
-        if (!cancelled) setError(getErrorMessage(loadError));
+        if (!cancelled) setError(formatError(loadError));
       })
       .finally(() => {
         if (!cancelled) setLoading(false);

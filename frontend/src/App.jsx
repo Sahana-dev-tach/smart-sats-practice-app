@@ -1,4 +1,5 @@
-import { Route, Routes } from "react-router-dom";
+import { Navigate, Route, Routes } from "react-router-dom";
+import AdminLayout from "./components/admin/AdminLayout";
 import AppLayout from "./components/common/AppLayout";
 import ExamLayout from "./components/common/ExamLayout";
 import RequireStudent from "./components/common/RequireStudent";
@@ -10,6 +11,8 @@ import ProgressPage from "./pages/ProgressPage";
 import ResultsPage from "./pages/ResultsPage";
 import TutorPage from "./pages/TutorPage";
 import WelcomePage from "./pages/WelcomePage";
+import AdminPaperReviewPage from "./pages/admin/AdminPaperReviewPage";
+import AdminPapersPage from "./pages/admin/AdminPapersPage";
 
 /*
   Every screen of the app and its address.
@@ -22,7 +25,11 @@ import WelcomePage from "./pages/WelcomePage";
   /tutor                   the AI tutor
   /progress                weak topics and progress over time
 
-  Every screen except the welcome screen needs a chosen profile.
+  /admin/papers            administrators: every uploaded paper
+  /admin/papers/:paperId   administrators: review and publish one paper
+
+  Every children's screen except the welcome screen needs a chosen profile.
+  The admin screens need no profile, but ask for the admin token instead.
 */
 export default function App() {
   return (
@@ -44,6 +51,12 @@ export default function App() {
         <Route element={<ExamLayout />}>
           <Route path="/exam/:sessionId" element={<ExamPage />} />
         </Route>
+      </Route>
+
+      <Route path="/admin" element={<AdminLayout />}>
+        <Route index element={<Navigate to="/admin/papers" replace />} />
+        <Route path="papers" element={<AdminPapersPage />} />
+        <Route path="papers/:paperId" element={<AdminPaperReviewPage />} />
       </Route>
     </Routes>
   );

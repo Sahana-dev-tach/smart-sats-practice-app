@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field
 class QuestionUpdate(BaseModel):
     """Corrections an administrator makes after comparing with the PDF."""
 
+    question_number: str | None = Field(default=None, min_length=1, max_length=20)
     question_text: str | None = Field(default=None, min_length=1)
     marks: int | None = Field(default=None, ge=1, le=10)
     question_type: str | None = Field(default=None, max_length=50)
@@ -38,6 +39,32 @@ class MarkSchemeImport(BaseModel):
     """The answer key for many questions of one paper at once."""
 
     mark_schemes: list[MarkSchemeImportEntry] = Field(min_length=1)
+
+
+class BulkVerifyRequest(BaseModel):
+    """
+    The questions (or the answer keys of the questions) an administrator
+    has checked and selected for verifying. Nothing else is verified.
+    """
+
+    question_ids: list[uuid.UUID] = Field(min_length=1, max_length=500)
+
+
+class BulkVerifyItem(BaseModel):
+    question_id: uuid.UUID
+    question_number: str | None
+    # "verified", "already_verified" or "skipped"
+    result: str
+    # Why the item was skipped; None otherwise.
+    reason: str | None = None
+
+
+class BulkVerifyResponse(BaseModel):
+    paper_id: uuid.UUID
+    verified: int
+    already_verified: int
+    skipped: int
+    results: list[BulkVerifyItem]
 
 
 class PaperReviewStatus(BaseModel):

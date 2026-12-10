@@ -7,6 +7,7 @@ import "@fontsource-variable/nunito";
 import "./styles/theme.css";
 import "./styles/global.css";
 import "./styles/components.css";
+import "./styles/admin.css";
 
 import App from "./App";
 import { StudentProvider } from "./hooks/useStudent";

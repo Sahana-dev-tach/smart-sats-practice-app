@@ -4,6 +4,8 @@ Administrator review of extracted questions.
 The routes only load and save records; the review rules live in
 backend/app/services/question_review.py. Publishing is done for a whole
 paper (POST /papers/{paper_id}/publish), not for single questions.
+
+Every route here needs the admin token: the responses include answer keys.
 """
 
 import uuid
@@ -12,6 +14,7 @@ from pathlib import Path
 from fastapi import APIRouter, Depends, HTTPException, Response
 from sqlalchemy.orm import Session
 
+from backend.app.api.dependencies import require_admin
 from backend.app.database.database import get_db
 from backend.app.database.models.question import Question
 from backend.app.schemas.question import (
@@ -25,7 +28,11 @@ from backend.app.services.pdf_extractor import render_page_png
 from backend.app.services.question_review import ReviewError
 from backend.app.services.topics import TopicError
 
-router = APIRouter(prefix="/questions", tags=["Question review"])
+router = APIRouter(
+    prefix="/questions",
+    tags=["Question review"],
+    dependencies=[Depends(require_admin)],
+)
 
 
 def _get_question_or_404(db: Session, question_id: uuid.UUID) -> Question:
@@ -69,7 +76,7 @@ def update_question(
     changes: QuestionUpdate,
     db: Session = Depends(get_db),
 ):
-    """Correct the extracted text, marks or type. Requires re-verifying."""
+    """Correct the extracted number, text, marks or type. Requires re-verifying."""
     question = _get_question_or_404(db, question_id)
 
     try:
@@ -97,6 +104,19 @@ def verify_question(question_id: uuid.UUID, db: Session = Depends(get_db)):
 def reject_question(question_id: uuid.UUID, db: Session = Depends(get_db)):
     question = _get_question_or_404(db, question_id)
     question_review.reject_question(question)
+    return _save(db, question)
+
+
+@router.post("/{question_id}/restore", response_model=QuestionResponse)
+def restore_question(question_id: uuid.UUID, db: Session = Depends(get_db)):
+    """Bring back a rejected question. It must be verified again."""
+    question = _get_question_or_404(db, question_id)
+
+    try:
+        question_review.restore_question(question)
+    except ReviewError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
     return _save(db, question)
 
 
