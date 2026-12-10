@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import api, { getErrorMessage } from "./api";
+import api, { getAdminErrorMessage, getErrorMessage, NOT_API_RESPONSE, rejectWebPages } from "./api";
 
 describe("getErrorMessage", () => {
   afterEach(() => {
@@ -44,5 +44,21 @@ describe("getErrorMessage", () => {
 describe("api client", () => {
   it("sends every call to /api, which Vite forwards to FastAPI", () => {
     expect(api.defaults.baseURL).toBe("/api");
+  });
+
+  it("treats a web page from /api as an error, not as data", async () => {
+    const page = { status: 200, headers: { "content-type": "text/html" }, data: "<!doctype html>" };
+
+    const error = await rejectWebPages(page).catch((rejected) => rejected);
+
+    expect(error.code).toBe(NOT_API_RESPONSE);
+    expect(getErrorMessage(error)).toMatch(/couldn't reach/);
+    expect(getAdminErrorMessage(error)).toMatch(/answered with a web page/);
+  });
+
+  it("passes JSON replies through unchanged", () => {
+    const reply = { status: 200, headers: { "content-type": "application/json" }, data: [] };
+
+    expect(rejectWebPages(reply)).toBe(reply);
   });
 });
